@@ -1,0 +1,97 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<title>Skyline</title>
+<meta name="description" content="Skyline, a flight simulator that runs in the browser.">
+<meta name="theme-color" content="#101b33">
+<link rel="manifest" href="manifest.webmanifest">
+<link rel="icon" href="icon-192.png">
+<link rel="apple-touch-icon" href="icon-192.png">
+<meta name="viewport" content="width=device-width,initial-scale=1,maximum-scale=1,user-scalable=no,viewport-fit=cover">
+<style>
+/* One fixed look: dusk over a runway. The game draws everything else itself on the canvas. */
+:root{--night:#101b33;--dusk:#c4573a;--glow:#ffc46b;--text:#fff6e8}
+*{box-sizing:border-box;min-width:0}
+html,body{height:100%;margin:0;overflow:hidden;background:var(--night);color:var(--text);font:16px/1.5 "Segoe UI",system-ui,Roboto,"Helvetica Neue",Arial,sans-serif;overscroll-behavior:none;-webkit-user-select:none;user-select:none}
+canvas#view{position:fixed;inset:0;width:100%;height:100%;display:block;touch-action:none;outline:none}
+[hidden]{display:none!important}
+#load{position:fixed;inset:0;background:linear-gradient(#101b33 0,#2c3560 30%,#8a4a5c 48%,#e07a3f 57%,#ffc46b 61.5%,#1a1d24 61.7%,#0c0e13 100%);transition:opacity .25s}
+#load.gone{opacity:0;pointer-events:none}
+#load svg{position:absolute;inset:0;width:100%;height:100%}
+#load div{position:absolute;left:0;right:0;top:max(9vh,env(safe-area-inset-top));text-align:center;padding:0 20px}
+#load h1{font-size:clamp(40px,9vw,76px);line-height:1.05;margin:0 0 10px;font-weight:600;letter-spacing:-.01em}
+#load p{margin:0 auto;max-width:34em}
+#load button,.link a,.link button{font:inherit;font-weight:600;min-height:44px;padding:8px 22px;border:0;border-radius:8px;background:var(--glow);color:#1b1204;cursor:pointer;margin-top:18px}
+.link{position:fixed;left:50%;top:calc(14px + env(safe-area-inset-top));transform:translateX(-50%);background:#101b33e6;border-radius:10px;padding:10px 12px;display:flex;gap:10px;align-items:center;white-space:nowrap;z-index:3}
+.link a,.link button{margin:0;text-decoration:none;display:inline-flex;align-items:center}.link button{background:#ffffff26;color:var(--text)}
+:focus-visible{outline:3px solid var(--glow);outline-offset:2px}
+#inset{position:fixed;visibility:hidden;padding:env(safe-area-inset-top) env(safe-area-inset-right) env(safe-area-inset-bottom) env(safe-area-inset-left)}
+/* Touch controls: parts of a flight deck. Painted panel, black recesses, engraved lettering, green and amber lamps. */
+#touch{--metal:#57636d;--edge:#8b98a2;--deep:#2c343b;--well:#0b0e10;--ink:#f3f2ea;--green:#63e58a;--amber:#ffb52e;--st:env(safe-area-inset-top);--sr:env(safe-area-inset-right);--sb:env(safe-area-inset-bottom);--sl:env(safe-area-inset-left);
+position:fixed;inset:0;pointer-events:none;z-index:2;color:var(--ink);font:600 12px/1.1 "Roboto Condensed","sans-serif-condensed","Arial Narrow","Segoe UI",sans-serif}
+#touch>div{position:absolute}#touch button,#stick,#thr,#rud,#flap{pointer-events:auto;touch-action:none}
+#touch button{font:inherit;color:inherit;border:0;padding:0;background:none}#touch svg{display:block;fill:none;stroke:currentColor;stroke-width:1.7;stroke-linecap:round;stroke-linejoin:round}
+.plate{background:linear-gradient(#6a7782,var(--metal) 14%,#4b565f);box-shadow:inset 0 1px var(--edge),inset 0 -2px #333c44,0 2px 5px #0008}
+/* the strip along the top */
+#left,#right{top:0;padding-top:var(--st);display:flex}#left{left:0;width:58%;padding-left:var(--sl)}#right{right:0;width:42%;padding-right:var(--sr)}
+#left button,#right button{flex:1;height:52px;display:grid;justify-items:center;align-content:center;gap:4px;box-shadow:inset -1px 0 #3a444c,inset 1px 0 #7c8892}
+#left button:active,#right button:active{background:#0003}#more-b.on{background:#0004}
+#ap{flex:1.45!important}#ap i{width:62px;height:9px;border-radius:2px;background:var(--well);box-shadow:inset 0 1px 2px #000;padding:3px 5px;box-sizing:border-box}#ap i::after{content:"";display:block;height:3px;background:#29402f}#ap.on i::after{background:var(--green);box-shadow:0 0 7px var(--green)}#ap span{font-size:13px}
+/* the drawer behind the switch symbol */
+#more{top:calc(var(--st) + 134px);right:0;width:206px;padding:4px 14px 8px;border-radius:0 0 0 5px}
+#more button{width:100%;height:44px;display:flex;justify-content:space-between;align-items:center;font-size:14px;border-bottom:1px solid #3d474f;box-shadow:0 1px #717e88}#more button[hidden]{display:none}#more button:last-child{border:0;box-shadow:none}
+.bat{width:24px;height:24px;border-radius:50%;position:relative;background:radial-gradient(circle at 50% 35%,#b9c1c6,#5b656c 68%,#2f373c);box-shadow:0 1px 2px #000a}.bat::after{content:"";position:absolute;left:8px;top:10px;width:8px;height:19px;border-radius:3px 3px 5px 5px;background:linear-gradient(90deg,#8d979d,#f1f3f3 45%,#7e888e);box-shadow:0 2px 3px #0009;transition:top .09s}.on>.bat::after{top:-5px}
+.dial{width:30px;height:30px;border-radius:50%;background:radial-gradient(#3b444a 45%,#1d2327 47%);box-shadow:0 1px 3px #000a,inset 0 0 0 1px #7d8890;position:relative;transition:rotate .12s}.dial::after{content:"";position:absolute;left:13.5px;top:2px;width:3px;height:12px;background:var(--ink)}
+#boost b{margin-left:auto;margin-right:10px;color:var(--amber)}
+@media (orientation:landscape){#left{width:calc(180px + var(--sl))}#right{width:calc(184px + var(--sr))}#left.plate{border-radius:0 0 5px 0}#right.plate{border-radius:0 0 0 5px}#more{top:calc(var(--st) + 82px);width:min(560px,96vw);padding-right:calc(14px + var(--sr));display:grid;grid-template-columns:repeat(3,1fr);column-gap:22px}}
+/* side stick, seen from above */
+#stick{left:calc(12px + var(--sl));bottom:calc(14px + var(--sb));width:146px;height:146px;border-radius:50%;background:radial-gradient(#0b0e10b0 0 47%,#12171a9c 60%,#1c23287a);box-shadow:0 0 0 5px #4b565fe0,0 0 0 6px #8b98a2,0 0 0 7px #2c343b}
+#stick::before{content:"";position:absolute;inset:7px;border-radius:50%;background:repeating-conic-gradient(from -1deg,#f3f2eab8 0 2deg,#0000 2deg 30deg);mask:radial-gradient(#0000 0 84%,#000 85%)}
+#stick::after{content:"";position:absolute;inset:0;background:linear-gradient(#f3f2ea59,#f3f2ea59) 50% 50%/1px 72% no-repeat,linear-gradient(#f3f2ea59,#f3f2ea59) 50% 50%/72% 1px no-repeat}
+#stick i{position:absolute;z-index:1;left:42px;top:42px;width:62px;height:62px;border-radius:50%;background:repeating-radial-gradient(circle,#0000 0 3px,#0005 3px 4px) 50%/34px 34px no-repeat,radial-gradient(circle at 42% 34%,#7c868d,#3a4349 46%,#171c1f 78%);box-shadow:0 7px 12px #000b,inset 0 1px 1px #c5ccd0}
+#stick i::after{content:"";position:absolute;left:38px;top:11px;width:11px;height:11px;border-radius:50%;background:radial-gradient(circle at 40% 35%,#ff7d68,#b3230f);box-shadow:0 1px 2px #000}
+#rud{left:calc(12px + var(--sl));bottom:calc(178px + var(--sb));width:146px;height:42px;border-radius:4px;background:var(--well);box-shadow:0 0 0 3px #4b565f,0 0 0 4px #8b98a2}#rud::before{content:"";position:absolute;left:14px;right:14px;top:20px;height:2px;background:linear-gradient(90deg,#f3f2ea 2px,#0000 0) 0/calc((100% - 2px)/8) 100%,#59646c}#rud i{position:absolute;left:53px;top:5px;width:40px;height:32px;border-radius:3px;background:repeating-linear-gradient(90deg,#2a3136 0 3px,#879198 3px 5px);box-shadow:0 2px 4px #000}
+/* centre pedestal */
+#ped{right:0;bottom:0;padding:10px calc(12px + var(--sr)) calc(12px + var(--sb)) 12px;display:flex;gap:10px;border-radius:5px 0 0 0;height:calc(176px + var(--sb));box-sizing:content-box}
+.well{background:var(--well);border-radius:4px;box-shadow:inset 0 2px 5px #000,0 1px #7c8892}
+#flap{width:58px;position:relative;text-align:left}#flap[hidden],#thr[hidden]{display:none}.cap{position:absolute;left:0;right:0;top:0;text-align:center;font-size:12px}
+#flap .well{position:absolute;left:8px;top:22px;bottom:4px;width:12px}#flap ol{list-style:none;margin:0;padding:0;position:absolute;left:33px;top:30px;bottom:12px;right:0}#flap li{position:absolute;transform:translateY(-50%)}#flap li::before{content:"";position:absolute;left:-10px;top:50%;width:6px;height:1px;background:var(--ink)}#flap li.at{color:var(--green)}
+#flap .h{position:absolute;left:-2px;width:32px;height:17px;margin-top:-8.5px;transition:top .12s;border-radius:9px 3px 3px 9px;background:linear-gradient(#fbfbf7,#c9cdcb 45%,#8d9494);box-shadow:0 3px 5px #000a}#flap .h::after{content:"";position:absolute;left:7px;right:5px;top:7px;height:3px;background:#5c6568;border-radius:2px}
+#keys{width:62px;display:flex;flex-direction:column;gap:9px}#gear{height:104px;position:relative;display:block}#gear[hidden]{display:none}
+#gear .well{position:absolute;left:8px;top:18px;bottom:2px;width:16px}#gear .w{position:absolute;left:1px;top:20px;width:30px;height:30px;border-radius:50%;transition:top .22s;background:radial-gradient(circle,#b6bec3 0 18%,#3d464c 19% 30%,#cdd3d6 31% 36%,#1a1f22 37% 66%,#30383d 67%);box-shadow:0 3px 5px #000b}#gear.on .w{top:70px}
+#gear .l{position:absolute;right:2px;top:20px;width:22px;height:34px}#gear .l b{position:absolute;width:9px;height:9px;border-radius:50%;background:#1c3324;box-shadow:0 0 0 1.5px #20272b}#gear .l b:nth-child(1){left:6.5px;top:0}#gear .l b:nth-child(2){left:0;top:15px}#gear .l b:nth-child(3){right:0;top:15px}#gear.on .l b{background:var(--green);box-shadow:0 0 0 1.5px #20272b,0 0 7px var(--green)}#gear .t{position:absolute;right:0;bottom:8px;width:25px;text-align:center}
+#brake{flex:1;min-height:52px;max-height:96px;margin-top:auto;display:grid;justify-items:center;align-content:center;gap:5px;border-radius:4px!important;background:#38424a!important;box-shadow:inset 0 1px #7c8892,0 2px 3px #0007}#brake:active{background:#20272c!important;box-shadow:inset 0 2px 5px #000;transform:translateY(1px)}
+#thr{width:66px;position:relative}#thr .r{position:absolute;left:6px;right:6px;top:0;height:22px;text-align:center;color:var(--green);font:600 15px/22px "Roboto Mono",Consolas,monospace}#thr .s{position:absolute;left:27px;top:34px;bottom:12px;width:12px}
+#thr .k{position:absolute;left:4px;right:4px;top:38px;bottom:16px;background:repeating-linear-gradient(#f3f2ea 0 1px,#0000 1px calc((100% - 1px)/10));mask:linear-gradient(90deg,#000 7px,#0000 0 calc(100% - 7px),#000 0)}
+#thr i{position:absolute;left:4px;right:4px;height:30px;margin-bottom:-15px;border-radius:5px;background:linear-gradient(#e9ebe8,#aab1b3 12%,#6b7579 50%,#3c454a 88%,#22292d);box-shadow:0 5px 8px #000c}#thr i::after{content:"";position:absolute;left:7px;right:7px;top:9px;height:12px;background:repeating-linear-gradient(#1d2326 0 1.5px,#98a1a5 1.5px 3px)}
+@media (max-width:400px){#stick,#rud{scale:.76;transform-origin:0 100%}#ped{gap:7px;padding-left:9px}}
+#touch button:focus-visible{outline:2px solid var(--amber);outline-offset:-3px}
+#type{position:fixed;left:0;right:0;top:0;z-index:4;display:flex;gap:8px;padding:calc(10px + env(safe-area-inset-top)) 12px 10px;background:#101b33}
+#type input{flex:1;font:inherit;font-size:17px;min-height:48px;border:0;border-radius:8px;padding:0 14px;background:#fff6e8;color:#101b33;user-select:text;-webkit-user-select:text}#type button{font:inherit;font-weight:600;min-height:48px;padding:0 18px;border:0;border-radius:8px;background:var(--glow);color:#1b1204}
+@media (prefers-reduced-motion:reduce){*{transition:none!important}}
+</style>
+</head>
+<body>
+<canvas id="view" tabindex="0" aria-label="Skyline flight simulator"></canvas>
+<div id="inset"></div>
+<div id="touch" hidden>
+  <div id="left" class="plate"></div><div id="right" class="plate"></div><div id="more" class="plate" hidden></div>
+  <div id="rud" aria-label="Rudder" hidden><i></i></div>
+  <div id="stick" aria-label="Stick"><i></i></div>
+  <div id="ped" class="plate">
+    <div id="flap" role="slider" aria-label="Flaps"><span class="cap">Flaps</span><div class="well"></div><ol></ol><div class="h"></div></div>
+    <div id="keys"></div>
+    <div id="thr" aria-label="Power"><div class="r well"></div><div class="k"></div><div class="s well"></div><i></i></div>
+  </div>
+</div>
+<form id="type" hidden><input id="place" aria-label="City, airport or landmark" placeholder="City, airport or landmark" autocomplete="off" enterkeyhint="go"><button>Go</button></form>
+<div id="load"><svg id="rw" preserveAspectRatio="none" aria-hidden="true"></svg>
+  <div><h1>Skyline</h1><p id="msg" role="status">Loading aircraft</p><button id="again" hidden>Fly again</button></div>
+</div>
+<div class="link" id="radio" hidden><a id="ratc" target="_blank" rel="noopener">Live radio</a><button id="rno">Close</button></div>
+<script>window.SKY_PACK={"v":"59ce1f52be","size": 21114048, "parts": {"core": [0, 1423392], "ac-sparrow": [1423392, 2399232], "ac-viper": [2399232, 3230848], "ac-corvid": [3230848, 4514128], "ac-falcon": [4514128, 5626848], "ac-zephyr": [5626848, 6162144], "ac-tempest": [6162144, 7322528], "ac-a320": [7322528, 9011696], "ac-a350": [9011696, 10748928], "ac-a380": [10748928, 12836800], "land": [12836800, 19878240]}, "wasm": 2379273}</script>
+<script src="host.js?v=59ce1f52be"></script>
+<script src="page.js?v=59ce1f52be"></script>
+</body>
+</html>

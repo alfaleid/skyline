@@ -1,0 +1,44 @@
+// SPDX-License-Identifier: MPL-2.0
+// Ground detail worked out for every pixel. fkKeep, fkGrid, fkNoise and fkStones are GLSL versions of tr_keep,
+// tr_grid, tr_noise and tr_pebbles from MapSynth by Andreas Xirtus (github.com/xirtus/mapsynth, src/shaders/trace.wgsl),
+// changed to take the repeat length as an argument. fineGround, fineAsphalt and fineConcrete are written for Skyline.
+// This file alone is under the Mozilla Public License 2.0 (https://mozilla.org/MPL/2.0/).
+uniform vec4 uFineO; // render origin modulo 4096 m (xy) and modulo 64 m (zw): keeps the numbers small, so nothing crawls far from the start
+uniform float uFine; // 0 off, 1 on
+float fkKeep(float w,float px){ return smoothstep(1.,3.,w/max(px,1e-6)); } // how much of something w wide a pixel of px still sees
+uint fkHash(ivec2 c,uint k){ uint h=uint(c.x)*0x8da6b343u+uint(c.y)*0xd8163841u+k*0xcb1ab31fu; h^=h>>15u; h*=0x2c1b3c6du; h^=h>>12u; h*=0x297a2d39u; return h^(h>>15u); }
+vec2 fkTwo(uint h){ return vec2(float(h&0xffffu),float(h>>16u))/65535.; }
+ivec2 fkWrap(ivec2 c,int n){ return ivec2(c.x<0?c.x+n:c.x>=n?c.x-n:c.x,c.y<0?c.y+n:c.y>=n?c.y-n:c.y); }
+vec3 fkGrid(vec2 p,float per,float wide){ float n=floor(per/wide+.5); return vec3(fract(p/per)*n,n); }
+// gradient noise of unit spread (x) and its slope per cell (yz)
+vec3 fkNoise(vec3 at,uint k){ vec2 i=floor(at.xy),f=at.xy-i; ivec2 c=ivec2(i); int n=int(at.z); vec2 u=f*f*f*(f*(f*6.-15.)+10.),v=30.*f*f*(f*(f-2.)+1.);
+ vec2 ga=fkTwo(fkHash(fkWrap(c,n),k))*2.-1.,gb=fkTwo(fkHash(fkWrap(c+ivec2(1,0),n),k))*2.-1.,gc=fkTwo(fkHash(fkWrap(c+ivec2(0,1),n),k))*2.-1.,gd=fkTwo(fkHash(fkWrap(c+ivec2(1,1),n),k))*2.-1.;
+ float a=dot(ga,f),b=dot(gb,f-vec2(1.,0.)),d=dot(gc,f-vec2(0.,1.)),e=dot(gd,f-1.); float r=a+u.x*(b-a)+u.y*(d-a)+u.x*u.y*(a-b-d+e);
+ vec2 g=ga+u.x*(gb-ga)+u.y*(gc-ga)+u.x*u.y*(ga-gb-gc+gd)+v*(u.yx*(a-b-d+e)+vec2(b,d)-a); return 3.6*vec3(r,g); }
+// stones lying in a bed, the taller one on top: x tone, y height 0 to 1, zw slope
+vec4 fkStones(vec3 at,uint k,float crowd){ vec2 i=floor(at.xy),f=at.xy-i; vec4 best=vec4(0.);
+ for(int y=-1;y<=1;y++)for(int x=-1;x<=1;x++){ ivec2 c=fkWrap(ivec2(i)+ivec2(x,y),int(at.z)); uint h=fkHash(c,k),g=fkHash(c,k+40u); if(float(g&1023u)>crowd*1023.) continue;
+  vec2 q=vec2(float(x),float(y))+fkTwo(h)-f; float a=float((g>>10u)&255u)*.0246; vec2 d=vec2(cos(a),sin(a)); vec2 l=vec2(dot(q,d),1.35*dot(q,vec2(-d.y,d.x))); float r=.44+.40*float((g>>18u)&255u)/255.; float e=1.-dot(l,l)/(r*r); if(e<=0.) continue;
+  float z=sqrt(e)*r; if(z>best.y) best=vec4((float((h>>9u)&255u)/255.-.5)*3.46,z,(l.x*d+1.35*l.y*vec2(-d.y,d.x))/(r*max(sqrt(e),.35))); }
+ return best; }
+// width of a pixel on the ground, between its short and its long side
+float finePx(vec2 dx,vec2 dy){ float lo=max(length(dx),length(dy)); float sh=abs(dx.x*dy.y-dx.y*dy.x)/max(lo,1e-6); return clamp(sqrt(lo*sh),sh,lo); }
+// Open ground. The colour that is there decides what grows: green gets tufts, bare soil clods and stones, grey and white stay calm.
+// `know` is the size in metres of the smallest thing the picture underneath already shows; only what is finer is added.
+void fineGround(vec2 rel,float px,float know,float amt,inout vec3 col,inout vec2 dn){ if(uFine<.5||amt<.01||px>9.) return;
+ vec2 p=rel+uFineO.xy; float sum=col.r+col.g+col.b+1e-4; float green=smoothstep(.015,.16,(2.*col.g-col.r-col.b)/sum), warm=smoothstep(.03,.22,(col.r-col.b)/sum), l=sum/3.; float calm=mix(.35,1.,max(green,warm))*(1.-.8*smoothstep(.32,.6,l))*smoothstep(.004,.022,l);
+ float t=0.,tn=0.; vec2 s=vec2(0.); float wide=19.; vec3 last=vec3(0.);
+ for(int i=0;i<6;i++){ float k=fkKeep(wide,px)*(1.-fkKeep(wide,know)); if(k>.01){ vec3 n=fkNoise(fkGrid(p+last.yz*wide*.10,4096.,wide),60u+uint(i)); float a=mix(.10,.19,float(i)/5.); t+=k*a*mix(1.,.82,green)*(n.x-green*.22*(n.x*n.x-1.)); tn+=k*n.x*(i<3?.5:.2); s+=k*n.yz*mix(.008,.034,float(i)/5.); last=n; } wide*=.4; }
+ col*=clamp(1.+t*calm*amt,.35,1.9); col*=mix(vec3(1.),vec3(1.)+tn*mix(vec3(.05,.01,-.06),vec3(.14,.03,-.05),green),calm*amt); dn-=s*.72*(.35+.65*calm)*amt;
+ float bare=warm*(1.-green)*calm*amt; vec2 q=rel+uFineO.zw;
+ float k=fkKeep(.11,px)*bare; if(k>.01){ vec4 c=fkStones(fkGrid(q,64.,.11),70u,.10); if(c.y>0.){ col=mix(col,vec3(dot(col,vec3(.33)))*vec3(1.10,1.02,.92)*(1.25+.30*c.x),k*.8); dn-=k*.40*c.zw; } }
+ k=fkKeep(.032,px)*bare; if(k>.01){ vec4 c=fkStones(fkGrid(q,64.,.032),71u,.55); col*=1.+k*(c.y>0.?.16*c.x+.10:-.12); dn-=k*.16*c.zw; } }
+// Asphalt: crushed stone in dark binder. Returns how far paint has worn off the stone tops.
+float fineAsphalt(vec2 rel,float px,float amt,inout vec3 col,inout vec2 dn){ if(uFine<.5||amt<.01||px>.02) return 0.; vec2 q=rel+uFineO.zw; float worn=0.;
+ float k=fkKeep(.0150,px)*amt; if(k>.01){ vec4 c=fkStones(fkGrid(q,64.,.0150),72u,.80); float on=smoothstep(.0,.25,c.y); col*=mix(vec3(1.),mix(vec3(.62),vec3(1.22,1.20,1.16)*(1.+.24*c.x),on),k); dn-=k*.34*c.zw*on; worn=k*smoothstep(.40,.72,c.y); }
+ k=fkKeep(.0052,px)*amt; if(k>.01){ vec4 c=fkStones(fkGrid(q,64.,.0052),73u,.85); col*=1.+k*(c.y>0.?.13*c.x+.08:-.20); dn-=k*.16*c.zw; }
+ return worn; }
+// Concrete: brushed cement, a few exposed grains.
+void fineConcrete(vec2 rel,float px,float amt,inout vec3 col,inout vec2 dn){ if(uFine<.5||amt<.01||px>.05) return; vec2 q=rel+uFineO.zw;
+ float k=fkKeep(.060,px)*amt; if(k>.01){ vec3 n=fkNoise(fkGrid(q,64.,.060),74u); col*=1.+k*.07*n.x; dn-=k*.02*n.yz; }
+ k=fkKeep(.012,px)*amt; if(k>.01){ vec3 n=fkNoise(fkGrid(q*vec2(1.,1.),64.,.012),75u); vec4 c=fkStones(fkGrid(q,64.,.016),76u,.16); col*=1.+k*(.06*n.x+(c.y>0.?.14*c.x-.04:0.)); dn-=k*(.03*n.yz+.10*c.zw); } }
